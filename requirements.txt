@@ -1,0 +1,4 @@
+aiogram>=3.20,<4
+cohere>=5.15,<6
+asyncpg>=0.30
+ddgs>=9
