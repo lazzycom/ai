@@ -131,6 +131,7 @@ def web_search(query: str) -> str:
 
 async def ask_ai(question: str) -> str:
     context = []
+    t0 = time.time()
     try:
         context.append(await nft_floors(question))
     except Exception:
@@ -140,6 +141,7 @@ async def ask_ai(question: str) -> str:
             context.append(await asyncio.wait_for(asyncio.to_thread(web_search, question[:300]), 6))
         except Exception:
             logging.exception("search")
+    t1 = time.time()
     system = (
         "Отвечай на языке вопроса. СТРОГО от 5 до 10 слов, одна фраза, только суть и цифры. "
         "Без вступлений, пояснений и ссылок. Пример: 'BMW E34 в среднем стоит около 345 600 ₽'. "
@@ -150,6 +152,7 @@ async def ask_ai(question: str) -> str:
     res = await co.chat(
         model=MODEL, max_tokens=80, request_options={"timeout_in_seconds": 15},
         messages=[{"role": "system", "content": system}, {"role": "user", "content": question}])
+    logging.info("TIME data=%.1fs cohere=%.1fs", t1 - t0, time.time() - t1)
     return "".join(c.text for c in res.message.content if c.type == "text").strip()[:4000]
 
 
