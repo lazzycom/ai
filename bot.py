@@ -178,10 +178,28 @@ COMEBACKS = [
 CODE_REFUSAL = "Код не пишу и свой не сливаю, отвали."
 
 
+async def comeback(text: str) -> str:
+    """Каждый раз новый ответ на подкол; готовые фразы только как запасные."""
+    try:
+        res = await co.chat(
+            model=MODEL, max_tokens=60, temperature=0.9, request_options={"timeout_in_seconds": 10},
+            messages=[{"role": "system", "content":
+                "Ты дерзкий бот-тролль в дружеском чате. Тебя подкалывают: придумай один новый колкий "
+                "ответ по смыслу сообщения, до 12 слов, по-русски, можно матом. Нельзя: родственники, "
+                "секс, национальности, религия, болезни, внешность, угрозы."},
+                {"role": "user", "content": text}])
+        answer = "".join(c.text for c in res.message.content if c.type == "text").strip().strip('"«»')
+        if answer and not re.search(r"не могу|извин|\bмам|\bмат(?:ь|ер)", answer, re.I):
+            return answer[:300]
+    except Exception:
+        logging.exception("comeback")
+    return random.choice(COMEBACKS)
+
+
 async def ask_ai(question: str) -> str:
     # оскорбления отбиваем сразу, без поиска и ИИ
     if INSULT.search(question) and not re.search(r"флор|floor|сколько|скок|цен[аыу]|стоит", question, re.I):
-        return random.choice(COMEBACKS)
+        return await comeback(question)
     context = []
     t0 = time.time()
     if re.search(r"флор|floor|нфт|nft|гифт|gift", question, re.I):
@@ -219,7 +237,7 @@ async def ask_ai(question: str) -> str:
     logging.info("TIME data=%.1fs cohere=%.1fs", t1 - t0, time.time() - t1)
     answer = "".join(c.text for c in res.message.content if c.type == "text").strip()
     if answer.startswith("TROLL"):
-        return random.choice(COMEBACKS)
+        return await comeback(question)
     if answer.startswith("NOCODE") or "```" in answer:
         return CODE_REFUSAL
     return answer[:4000]
@@ -234,8 +252,13 @@ async def allow(user_id: int) -> bool:
            WHERE user_id=$1 AND (until > now() OR used < $2) RETURNING 1""", user_id, FREE_LIMIT))
 
 
-async def answer_for(user_id: int, question: str) -> str:
-    if not await allow(user_id):
+async def chat_has_sub(chat_id: int) -> bool:
+    return bool(await db.fetchval("SELECT 1 FROM users WHERE user_id=$1 AND until > now()", chat_id))
+
+
+async def answer_for(user_id: int, question: str, chat_id: int | None = None) -> str:
+    group_paid = chat_id is not None and chat_id < 0 and await chat_has_sub(chat_id)
+    if not group_paid and not await allow(user_id):
         return "Бесплатные запросы кончились. Подписка: напиши боту /buy"
     try:
         return await ask_ai(question) or "Пустой ответ, спроси иначе."
@@ -259,6 +282,37 @@ async def set_auth(m: Message, command: CommandObject):
         await m.answer(ok or "Токен сохранён, но флоры пустые.")
     except Exception as e:
         await m.answer(f"Portals отказал: {str(e)[:300]}")
+
+
+@dp.message(Command("sub"), F.from_user.id == OWNER_ID, F.chat.type == "private")
+async def sub_group(m: Message, command: CommandObject):
+    hit = re.fullmatch(r"(-\d{5,20})(?:\s+([1-9]\d{0,2}|навсегда))?", (command.args or "").strip(), re.I)
+    if not hit:
+        return await m.answer("Формат: /sub -1001234567890 (навсегда) или /sub -1001234567890 3 (месяцы)")
+    days = int(hit[2]) * 30 if hit[2] and hit[2].isdigit() else None
+    async with db.acquire() as con, con.transaction():
+        await grant(con, int(hit[1]), days)
+    await m.answer(f"Группе {hit[1]} выдано ✅")
+
+
+@dp.message(Command("take"), F.from_user.id == OWNER_ID, F.chat.type == "private")
+async def take(m: Message, command: CommandObject):
+    target = (command.args or "").strip().lstrip("@").lower()
+    if not target:
+        return await m.answer("Формат: /take @username или /take -1001234567890")
+    if re.fullmatch(r"-?\d{5,20}", target):
+        done = await db.execute("UPDATE users SET until=NULL WHERE user_id=$1 AND until IS NOT NULL", int(target))
+        waiting = "DELETE 0"
+    else:
+        done = await db.execute("UPDATE users SET until=NULL WHERE username=$1 AND until IS NOT NULL", target)
+        waiting = await db.execute("DELETE FROM pending WHERE username=$1", target)
+    found = done != "UPDATE 0" or waiting != "DELETE 0"
+    await m.answer("Подписка забрана ✅" if found else "Активной подписки не нашёл.")
+
+
+@dp.message(Command("id"))
+async def chat_id_cmd(m: Message):
+    await m.answer(str(m.chat.id))
 
 
 # ---------- оплата звёздами ----------
@@ -373,7 +427,7 @@ async def chat(m: Message):
     if not question and m.chat.type == "private":
         question = m.text
     if question:
-        await m.reply(await answer_for(m.from_user.id, question))
+        await m.reply(await answer_for(m.from_user.id, question, m.chat.id))
 
 
 async def on_startup(bot: Bot):
