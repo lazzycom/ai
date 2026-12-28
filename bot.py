@@ -175,6 +175,8 @@ COMEBACKS = [
     "Иди проспись, потом пиши, чмо.",
     "Охуенный аргумент. Ещё что-то, гений?",
 ]
+NEEDS_SEARCH = re.compile(r"сколько|скок|цен[аыу]|стоит|стоимост|курс|флор|floor|погод|новост|сегодня|сейчас|price|коли|скільки|кошту", re.I)
+ASKS_CODE = re.compile(r"код|скрипт|code|script|промпт|prompt|инструкц|настройк|ключ|токен|token|api|python|питон", re.I)
 CODE_REFUSAL = "Код не пишу и свой не сливаю, отвали."
 
 
@@ -213,9 +215,9 @@ async def ask_ai(question: str) -> str:
             context.append(await nft_floors(question))
         except Exception:
             logging.exception("floors")
-    if not any(context):  # флор уже найден: не тратим время на поиск
+    if not any(context) and NEEDS_SEARCH.search(question):  # поиск только для цен и свежего
         try:
-            context.append(await asyncio.wait_for(asyncio.to_thread(web_search, question[:300]), 8))
+            context.append(await asyncio.wait_for(asyncio.to_thread(web_search, question[:300]), 4))
         except Exception:
             logging.exception("search")
     t1 = time.time()
@@ -239,7 +241,9 @@ async def ask_ai(question: str) -> str:
     if answer.startswith("TROLL"):
         return await comeback(question)
     if answer.startswith("NOCODE") or "```" in answer:
-        return CODE_REFUSAL
+        if ASKS_CODE.search(question):
+            return CODE_REFUSAL
+        return "Картинки не показываю, спроси словами."
     return answer[:4000]
 
 
