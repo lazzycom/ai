@@ -424,6 +424,7 @@ async def business(m: Message, bot: Bot):
 @dp.message(F.text & ~F.text.startswith("/") & ~F.via_bot)
 async def chat(m: Message):
     question = question_from(m)
+    logging.info("CHAT chat=%s from=%s trigger=%s", m.chat.id, m.from_user.id, bool(question))
     if not question and m.chat.type == "private":
         question = m.text
     if question:
